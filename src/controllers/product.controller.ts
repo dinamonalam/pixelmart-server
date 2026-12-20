@@ -603,6 +603,201 @@ export const getPublicProducts = asyncHandler(async (req: Request, res: Response
 });
 
 /**
+ * GET /api/products/highlights (Public)
+ * Powers all dynamic Home Page sections in one optimized backend request:
+ * featured (limit 6), trending (by totalSales), recentlyAdded, featuredCreators, customerReviews (4+).
+ */
+export const getHomeHighlights = asyncHandler(async (_req: Request, res: Response) => {
+  const products = getCollection(COLLECTIONS.PRODUCTS);
+  const reviewsCol = getCollection(COLLECTIONS.REVIEWS);
+  const usersCol = getCollection(COLLECTIONS.USERS);
+
+  const [featured, trending, recentlyAdded, rawCreators, rawReviews] =
+    await Promise.all([
+      products
+        .find({ status: "approved" }, { projection: { storageKey: 0 } })
+        .sort({ rating: -1, totalSales: -1, createdAt: -1 })
+        .limit(6)
+        .toArray(),
+      products
+        .find({ status: "approved" }, { projection: { storageKey: 0 } })
+        .sort({ totalSales: -1, rating: -1 })
+        .limit(4)
+        .toArray(),
+      products
+        .find({ status: "approved" }, { projection: { storageKey: 0 } })
+        .sort({ createdAt: -1 })
+        .limit(4)
+        .toArray(),
+      products
+        .aggregate([
+          { $match: { status: "approved" } },
+          {
+            $group: {
+              _id: "$sellerId",
+              sellerName: { $first: "$sellerName" },
+              sellerImage: { $first: "$sellerImage" },
+              sellerVerified: { $first: "$sellerVerified" },
+              productCount: { $sum: 1 },
+              totalSales: { $sum: "$totalSales" },
+              avgRating: { $avg: "$rating" },
+            },
+          },
+          { $sort: { productCount: -1, totalSales: -1 } },
+          { $limit: 4 },
+        ])
+        .toArray(),
+      reviewsCol
+        .find({ isRemoved: { $ne: true } })
+        .sort({ createdAt: -1 })
+        .limit(6)
+        .toArray(),
+    ]);
+
+  // Enrich featured creators with fresh user avatar / verification badge when available
+  const creatorIds = rawCreators.map((c) => String(c._id));
+  const creatorDocs = creatorIds.length
+    ? await usersCol
+        .find({
+          $or: [
+            { id: { $in: creatorIds } },
+            {
+              _id: {
+                $in: creatorIds
+                  .filter((id) => ObjectId.isValid(id))
+                  .map((id) => new ObjectId(id)),
+              },
+            },
+          ],
+        })
+        .project({ name: 1, image: 1, isVerifiedSeller: 1, id: 1, bio: 1 })
+        .toArray()
+    : [];
+
+  const creatorMap = new Map<string, Record<string, unknown>>();
+  for (const doc of creatorDocs) {
+    creatorMap.set(String(doc.id ?? doc._id), doc);
+  }
+
+  const featuredCreators = rawCreators.map((creator) => {
+    const id = String(creator._id);
+    const live = creatorMap.get(id);
+    return {
+      sellerId: id,
+      name: (live?.name as string) || (creator.sellerName as string) || "Creator",
+      image: (live?.image as string) || (creator.sellerImage as string) || null,
+      isVerifiedSeller: Boolean(live?.isVerifiedSeller ?? creator.sellerVerified),
+      bio: (live?.bio as string) || "",
+      productCount: Number(creator.productCount ?? 0),
+      totalSales: Number(creator.totalSales ?? 0),
+      avgRating: Number(creator.avgRating ?? 0),
+    };
+  });
+
+  // Enrich customer reviews with associated product info
+  const productIds = rawReviews
+    .map((r) => String(r.productId))
+    .filter((id) => ObjectId.isValid(id))
+    .map((id) => new ObjectId(id));
+
+  const reviewedProducts = productIds.length
+    ? await products
+        .find({ _id: { $in: productIds } })
+        .project({ name: 1, slug: 1, thumbnail: 1, categoryName: 1 })
+        .toArray()
+    : [];
+
+  const productMap = new Map<string, Record<string, unknown>>();
+  for (const p of reviewedProducts) {
+    productMap.set(String(p._id), p);
+  }
+
+  const customerReviews = rawReviews.map((review) => {
+    const p = productMap.get(String(review.productId));
+    return {
+      _id: review._id,
+      productId: review.productId,
+      productName: (p?.name as string) || (review.productName as string) || "Digital Product",
+      productSlug: (p?.slug as string) || String(review.productId),
+      productThumbnail: (p?.thumbnail as string) || null,
+      buyerName: review.buyerName,
+      buyerImage: review.buyerImage || null,
+      rating: review.rating,
+      comment: review.comment,
+      createdAt: review.createdAt,
+    };
+  });
+
+  return sendSuccess(res, {
+    message: "Home highlights retrieved",
+    data: {
+      featured,
+      trending,
+      recentlyAdded,
+      featuredCreators,
+      customerReviews,
+    },
+  });
+});
+
+/**
+ * GET /api/products/sellers/:sellerId (Public)
+ * Public Seller profile & approved product listings.
+ */
+export const getPublicSellerProfile = asyncHandler(async (req: Request, res: Response) => {
+  const { sellerId } = req.params;
+  const usersCol = getCollection(COLLECTIONS.USERS);
+  const productsCol = getCollection(COLLECTIONS.PRODUCTS);
+
+  const orConditions: Record<string, unknown>[] = [{ id: sellerId }];
+  if (ObjectId.isValid(sellerId)) {
+    orConditions.push({ _id: new ObjectId(sellerId) });
+  }
+
+  const sellerDoc = await usersCol.findOne(
+    { $or: orConditions },
+    {
+      projection: {
+        name: 1,
+        image: 1,
+        bio: 1,
+        isVerifiedSeller: 1,
+        role: 1,
+        createdAt: 1,
+        id: 1,
+      },
+    }
+  );
+
+  if (!sellerDoc) {
+    throw new AppError("Creator profile not found.", 404);
+  }
+
+  const resolvedId = String(sellerDoc.id ?? sellerDoc._id);
+  const products = await productsCol
+    .find({ sellerId: resolvedId, status: "approved" }, { projection: { storageKey: 0 } })
+    .sort({ totalSales: -1, createdAt: -1 })
+    .toArray();
+
+  return sendSuccess(res, {
+    message: "Seller public profile retrieved",
+    data: {
+      seller: {
+        id: resolvedId,
+        name: sellerDoc.name,
+        image: sellerDoc.image ?? null,
+        bio: sellerDoc.bio ?? "",
+        isVerifiedSeller: Boolean(sellerDoc.isVerifiedSeller),
+        joinedAt: sellerDoc.createdAt,
+        productCount: products.length,
+        totalSales: products.reduce((sum, p) => sum + Number(p.totalSales || 0), 0),
+      },
+      products,
+    },
+  });
+});
+
+/**
  * GET /api/products/:idOrSlug (Public for approved; owner/admin can preview non-approved)
  */
 export const getProductByIdOrSlug = asyncHandler(async (req: Request, res: Response) => {
@@ -628,8 +823,22 @@ export const getProductByIdOrSlug = asyncHandler(async (req: Request, res: Respo
     throw new AppError("Product not found.", 404);
   }
 
+  // Include visible customer reviews & seller product count for rich Product Details UI
+  const reviewsCol = getCollection(COLLECTIONS.REVIEWS);
+  const [reviews, sellerProductCount] = await Promise.all([
+    reviewsCol
+      .find({ productId: String(product._id), isRemoved: { $ne: true } })
+      .sort({ createdAt: -1 })
+      .toArray(),
+    products.countDocuments({ sellerId: product.sellerId, status: "approved" }),
+  ]);
+
   return sendSuccess(res, {
     message: "Product details retrieved",
-    data: product,
+    data: {
+      ...product,
+      sellerProductCount,
+      reviews,
+    },
   });
 });

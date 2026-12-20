@@ -5,9 +5,11 @@ import {
   createProduct,
   deleteProduct,
   getAdminProducts,
+  getHomeHighlights,
   getMyProducts,
   getProductByIdOrSlug,
   getPublicProducts,
+  getPublicSellerProfile,
   rejectProduct,
   updateSellerProduct,
   uploadProductAsset,
@@ -24,6 +26,8 @@ import { uploadDigitalAsset } from "../services/storage.service.js";
 const productRouter = Router();
 
 // Static & role-specific routes MUST come before /:idOrSlug
+productRouter.get("/highlights", getHomeHighlights);
+productRouter.get("/sellers/:sellerId", getPublicSellerProfile);
 productRouter.post(
   "/upload-asset",
   verifyToken,
