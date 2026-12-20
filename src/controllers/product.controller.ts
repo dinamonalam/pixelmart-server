@@ -462,24 +462,133 @@ export const rejectProduct = asyncHandler(async (req: Request, res: Response) =>
 });
 
 /**
- * GET /api/products (Public — approved only; full search/filter/sort/pagination refined in Phase 5)
+ * GET /api/products (Public — approved products only)
+ * Full server-side search, filtering, sorting, and pagination working together via URL query params.
+ * Query params: search, category, minPrice, maxPrice, rating, fileType, sort, page, limit
  */
 export const getPublicProducts = asyncHandler(async (req: Request, res: Response) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(48, Math.max(1, Number(req.query.limit) || 12));
 
-  const products = getCollection(COLLECTIONS.PRODUCTS);
-  const filter: Record<string, unknown> = { status: "approved" };
+  const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+  const category = typeof req.query.category === "string" ? req.query.category.trim() : "";
+  const fileType = typeof req.query.fileType === "string" ? req.query.fileType.trim() : "";
+  const sortKey = typeof req.query.sort === "string" ? req.query.sort.trim() : "newest";
 
-  const [data, total] = await Promise.all([
-    products
-      .find(filter, { projection: { storageKey: 0 } })
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .toArray(),
-    products.countDocuments(filter),
-  ]);
+  const minPrice =
+    req.query.minPrice !== undefined && req.query.minPrice !== ""
+      ? Number(req.query.minPrice)
+      : null;
+  const maxPrice =
+    req.query.maxPrice !== undefined && req.query.maxPrice !== ""
+      ? Number(req.query.maxPrice)
+      : null;
+  const minRating =
+    req.query.rating !== undefined && req.query.rating !== ""
+      ? Number(req.query.rating)
+      : null;
+
+  // Base match: strictly approved products for public users
+  const matchStage: Record<string, unknown> = { status: "approved" };
+
+  if (category) {
+    matchStage.category = category;
+  }
+
+  if (fileType) {
+    matchStage.fileType = { $regex: `^${escapeRegex(fileType)}$`, $options: "i" };
+  }
+
+  if (minRating !== null && !Number.isNaN(minRating) && minRating > 0) {
+    matchStage.rating = { $gte: minRating };
+  }
+
+  if (search) {
+    const safeRegex = { $regex: escapeRegex(search), $options: "i" };
+    matchStage.$or = [
+      { name: safeRegex },
+      { shortDescription: safeRegex },
+      { description: safeRegex },
+      { tags: safeRegex },
+      { sellerName: safeRegex },
+      { categoryName: safeRegex },
+      { fileType: safeRegex },
+    ];
+  }
+
+  // Compute effective selling price (uses discountPrice when valid & lower than price)
+  const addEffectivePriceStage = {
+    $addFields: {
+      effectivePrice: {
+        $cond: [
+          {
+            $and: [
+              { $ne: ["$discountPrice", null] },
+              { $gt: ["$discountPrice", 0] },
+              { $lt: ["$discountPrice", "$price"] },
+            ],
+          },
+          "$discountPrice",
+          "$price",
+        ],
+      },
+    },
+  };
+
+  const priceFilter: Record<string, number> = {};
+  if (minPrice !== null && !Number.isNaN(minPrice) && minPrice >= 0) {
+    priceFilter.$gte = minPrice;
+  }
+  if (maxPrice !== null && !Number.isNaN(maxPrice) && maxPrice >= 0) {
+    priceFilter.$lte = maxPrice;
+  }
+
+  let sortStage: Record<string, 1 | -1>;
+  switch (sortKey) {
+    case "price_asc":
+      sortStage = { effectivePrice: 1, createdAt: -1 };
+      break;
+    case "price_desc":
+      sortStage = { effectivePrice: -1, createdAt: -1 };
+      break;
+    case "best_selling":
+      sortStage = { totalSales: -1, rating: -1, createdAt: -1 };
+      break;
+    case "newest":
+    default:
+      sortStage = { createdAt: -1 };
+      break;
+  }
+
+  const pipeline: Record<string, unknown>[] = [
+    { $match: matchStage },
+    addEffectivePriceStage,
+  ];
+
+  if (Object.keys(priceFilter).length > 0) {
+    pipeline.push({ $match: { effectivePrice: priceFilter } });
+  }
+
+  pipeline.push(
+    { $sort: sortStage },
+    {
+      $facet: {
+        items: [
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+          { $project: { storageKey: 0, effectivePrice: 0 } },
+        ],
+        totalCount: [{ $count: "count" }],
+      },
+    }
+  );
+
+  const products = getCollection(COLLECTIONS.PRODUCTS);
+  const [facetResult] = await products.aggregate(pipeline).toArray();
+
+  const data = (facetResult?.items as Record<string, unknown>[]) ?? [];
+  const total = Number(facetResult?.totalCount?.[0]?.count ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
 
   return sendSuccess(res, {
     message: "Approved products retrieved",
@@ -487,8 +596,8 @@ export const getPublicProducts = asyncHandler(async (req: Request, res: Response
     meta: {
       total,
       page,
+      totalPages,
       pageSize: limit,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
     },
   });
 });
