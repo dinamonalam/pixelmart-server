@@ -4,6 +4,7 @@ import helmet from "helmet";
 import morgan from "morgan";
 import type { AuthInstance } from "./config/auth.js";
 import { env } from "./config/env.js";
+import { handleStripeWebhook } from "./controllers/order.controller.js";
 import { corsMiddleware } from "./middlewares/cors.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 import { notFoundHandler } from "./middlewares/notFound.js";
@@ -34,7 +35,12 @@ export function createApp(auth: AuthInstance): Application {
   // Mount Better Auth handler BEFORE express.json() so it parses its own raw stream
   app.all("/api/auth/*", toNodeHandler(auth));
 
-  // Note: Phase 7 will mount Stripe webhook (/api/payments/webhook) with express.raw() BEFORE express.json()
+  // Mount Stripe webhook with raw body parser BEFORE express.json() for signature verification
+  app.post(
+    "/api/payments/webhook",
+    express.raw({ type: "application/json" }),
+    handleStripeWebhook
+  );
 
   // Body parsers
   app.use(express.json({ limit: "2mb" }));
