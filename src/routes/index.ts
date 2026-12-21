@@ -1,5 +1,8 @@
 import { Router } from "express";
+import adminRouter from "./admin.route.js";
+import aiRouter from "./ai.route.js";
 import categoryRouter from "./category.route.js";
+import dashboardRouter from "./dashboard.route.js";
 import downloadRouter from "./download.route.js";
 import healthRouter from "./health.route.js";
 import meRouter from "./me.route.js";
@@ -20,10 +23,8 @@ apiRouter.use("/payments", paymentRouter);
 apiRouter.use("/downloads", downloadRouter);
 apiRouter.use("/reviews", reviewRouter);
 apiRouter.use("/seller-applications", sellerApplicationRouter);
-
-// Future phase routes will be mounted here:
-// Phase 9:  /dashboard
-// Phase 10: /admin
-// Phase 11: /ai
+apiRouter.use("/dashboard", dashboardRouter);
+apiRouter.use("/admin", adminRouter);
+apiRouter.use("/ai", aiRouter);
 
 export default apiRouter;
