@@ -6,6 +6,8 @@ import meRouter from "./me.route.js";
 import orderRouter from "./order.route.js";
 import paymentRouter from "./payment.route.js";
 import productRouter from "./product.route.js";
+import reviewRouter from "./review.route.js";
+import sellerApplicationRouter from "./sellerApplication.route.js";
 
 const apiRouter = Router();
 
@@ -16,9 +18,10 @@ apiRouter.use("/products", productRouter);
 apiRouter.use("/orders", orderRouter);
 apiRouter.use("/payments", paymentRouter);
 apiRouter.use("/downloads", downloadRouter);
+apiRouter.use("/reviews", reviewRouter);
+apiRouter.use("/seller-applications", sellerApplicationRouter);
 
 // Future phase routes will be mounted here:
-// Phase 8:  /reviews, /seller-applications
 // Phase 9:  /dashboard
 // Phase 10: /admin
 // Phase 11: /ai
