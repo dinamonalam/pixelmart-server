@@ -2,6 +2,12 @@
 
 Modular **Express + TypeScript + MongoDB** REST API powering the **PixelMart** multi-vendor digital product marketplace.
 
+## Live Deployment
+
+- **Backend API (Render):** https://pixelmart-server-2.onrender.com
+- **Frontend Client (Vercel):** https://pixelmart-client-flax.vercel.app
+- **Health Check:** https://pixelmart-server-2.onrender.com/api/health
+
 ## Key Features
 
 - **Strict 6-Collection MongoDB Architecture:** `users`, `products`, `categories`, `orders`, `reviews`, and `sellerApplications` with optimized text, compound, and unique indexes.
@@ -33,12 +39,14 @@ Modular **Express + TypeScript + MongoDB** REST API powering the **PixelMart** m
 
 Copy `.env.example` to `.env` and configure:
 
+**Local Development:**
+
 ```env
 NODE_ENV=development
 PORT=5000
 MONGODB_URI=your_mongodb_connection_string
 MONGODB_DB_NAME=pixelmart
-CLIENT_URL=https://pixelmart-client-flax.vercel.app/
+CLIENT_URL=http://localhost:3000
 ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 BETTER_AUTH_SECRET=replace-with-a-32-byte-random-secret
 BETTER_AUTH_URL=http://localhost:5000
@@ -48,6 +56,28 @@ STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 GEMINI_API_KEY=
 ```
+
+**Production (Render):**
+
+```env
+NODE_ENV=production
+PORT=5000
+MONGODB_URI=your_mongodb_connection_string
+MONGODB_DB_NAME=pixelmart
+CLIENT_URL=https://pixelmart-client-flax.vercel.app
+ALLOWED_ORIGINS=https://pixelmart-client-flax.vercel.app
+BETTER_AUTH_SECRET=your-64-char-random-secret
+BETTER_AUTH_URL=https://pixelmart-server-2.onrender.com
+GOOGLE_CLIENT_ID=your_google_oauth_client_id
+GOOGLE_CLIENT_SECRET=your_google_oauth_client_secret
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+GEMINI_API_KEY=your_gemini_api_key
+```
+
+> **Google OAuth Redirect URI (Google Cloud Console):**  
+> - Production: `https://pixelmart-server-2.onrender.com/api/auth/callback/google`  
+> - Local: `http://localhost:5000/api/auth/callback/google`
 
 ## Getting Started
 
