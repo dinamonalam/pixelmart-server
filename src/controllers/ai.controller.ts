@@ -168,35 +168,74 @@ export const getAiRecommendations = asyncHandler(
         "Pick between 1 and 4 most relevant product IDs from the provided list ONLY. Do not invent products.",
       ].join("\n");
 
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-        env.GEMINI_API_KEY
-      )}`;
+      const GEMINI_MODELS = [
+        "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-flash-latest",
+      ];
 
-      const aiRes = await fetch(geminiUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.3,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
+      let rawText = "";
+      let lastError = "";
 
-      if (!aiRes.ok) {
-        const errText = await aiRes.text().catch(() => "");
-        console.error("Gemini API error:", aiRes.status, errText);
-        throw new AppError("AI service temporarily unavailable.", 502);
+      for (const model of GEMINI_MODELS) {
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+          env.GEMINI_API_KEY
+        )}`;
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+        try {
+          const aiRes = await fetch(geminiUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: {
+                temperature: 0.3,
+                responseMimeType: "application/json",
+              },
+            }),
+            signal: controller.signal,
+          });
+
+          if (!aiRes.ok) {
+            const errText = await aiRes.text().catch(() => "");
+            lastError = `${model} (${aiRes.status}): ${errText.slice(0, 200)}`;
+            console.error("Gemini API error:", lastError);
+            continue;
+          }
+
+          const aiJson = (await aiRes.json()) as {
+            candidates?: Array<{
+              content?: { parts?: Array<{ text?: string }> };
+            }>;
+          };
+
+          const candidateText =
+            aiJson.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          if (candidateText.trim()) {
+            rawText = candidateText;
+            break;
+          }
+          lastError = `${model}: empty response`;
+        } catch (modelErr) {
+          lastError = `${model}: ${
+            modelErr instanceof Error ? modelErr.message : String(modelErr)
+          }`;
+          console.error("Gemini request error:", lastError);
+        } finally {
+          clearTimeout(timeoutId);
+        }
       }
 
-      const aiJson = (await aiRes.json()) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-        }>;
-      };
+      if (!rawText) {
+        throw new AppError(
+          lastError || "AI service temporarily unavailable.",
+          502
+        );
+      }
 
-      const rawText = aiJson.candidates?.[0]?.content?.parts?.[0]?.text || "";
       const cleaned = rawText
         .replace(/^```json\s*/i, "")
         .replace(/```\s*$/i, "")
