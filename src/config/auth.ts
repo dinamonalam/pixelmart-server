@@ -31,6 +31,16 @@ function createAuthInstance(db: Db) {
       autoSignIn: true,
     },
 
+    // Allow trusted Google OAuth logins to link with existing email/password accounts
+    // (required in Better Auth 1.7+ when email verification is disabled for the assignment)
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ["google"],
+        requireLocalEmailVerified: false,
+      },
+    },
+
     socialProviders: hasGoogleOAuth
       ? {
           google: {
